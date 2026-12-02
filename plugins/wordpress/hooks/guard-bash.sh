@@ -33,53 +33,92 @@ deny() {
 	exit 2
 }
 
-# Normalise: collapse whitespace so regexes stay simple.
-flat=$(printf '%s' "$cmd" | tr '\n' ' ' | tr -s ' ')
+# Normalise: every whitespace character (tab, CR, VT, FF, newline) becomes a space and
+# runs collapse, so the regexes below — which use ' ' — see what bash would split on.
+flat=$(printf '%s' "$cmd" | tr '\n\t\r\v\f' '     ' | tr -s ' ')
 
 # --- Filesystem --------------------------------------------------------------
-# rm -r on root, home, parent dirs, globs, WordPress content dirs, or absolute paths outside temp/project.
-rm_flags='(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)'
-# What may precede an rm word: separators, subshell/substitution openers, quotes (bash -c "rm …").
-rm_pre='[;&| (`{"'"'"'$<\]'
-rm_re='(^|'"$rm_pre"')rm +'"$rm_flags"'( +-[a-zA-Z-]+)*'
-if printf '%s' "$flat" | grep -Eq "$rm_re"' +("?~|"?/"? *($|[;&|])|\$HOME|\.\.|\*|[^ ]*wp-content/?("| |$)|[^ ]*wp-content/(uploads|plugins|themes)/?("| |$))'; then
-	deny "rm -r on a root, home, parent, glob or wp-content path"
-fi
-if printf '%s' "$flat" | grep -Eq "$rm_re"; then
-	project_dir="${CLAUDE_PROJECT_DIR:-$PWD}"
-	# Inspect every command segment separately: only an rm's own arguments count
-	# (a later "&& cp /etc/hosts x" is not an rm target), and every rm is checked.
-	# rm may sit behind a wrapper (sudo, env, xargs, nohup, time…) or a subshell
-	# opener — match it anywhere in the segment, then check EVERY word after the
-	# FIRST rm (a later word "rm" must not reset the scan and hide earlier operands).
+# Recursive rm is checked word by word, per command segment (split on ; & |), the way
+# bash would see the words — not by regex over the raw string:
+#   - quotes are deleted (adjacent parts join), backslash escapes removed (\/etc → /etc),
+#     substitution/subshell openers ( ) ` { } < > ! become separators ("$(rm" → "rm");
+#   - an rm is any word whose basename is rm (rm, /bin/rm, \rm), behind any wrapper
+#     (sudo, env, xargs, nohup…);
+#   - it is recursive if ANY later word is -…r/R… or --recursive (GNU rm takes options
+#     anywhere, e.g. rm -f -r x, rm x -rf);
+#   - every operand after the first rm is checked; `--` ends options.
+# Then: no variables/~ (unverifiable), no .., no root/home/glob/wp-content/., no absolute
+# path outside the project and temp dirs, and no relative path after a cd that leaves
+# the project. Fail closed whenever something can't be resolved. Still a tripwire, not
+# a shell parser — see SECURITY.md.
+project_dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+under_safe_root() { # path → 0 if inside the project or a temp dir
+	case "$1" in
+		/tmp/*|/private/tmp/*|/var/folders/*|"$project_dir"/*) return 0 ;;
+	esac
+	return 1
+}
+if printf '%s' "$flat" | grep -q 'rm'; then
+	cwd_unsafe=0 # set once a cd/pushd/popd moved outside the project (relative paths unknown)
 	while IFS= read -r seg; do
-		printf '%s' "$seg" | grep -Eq '(^|'"$rm_pre"')rm +'"$rm_flags"'( |$)' || continue
-		# Quotes are deleted (adjacent parts join into one word, as bash does); substitution and
-		# subshell openers become separators, so "$(rm", "<(rm", "`rm" yield the word "rm".
-		# $ is kept: an operand with $ is an unresolvable expansion and is denied below.
-		# Backslash escapes are removed as bash does (\/etc is /etc, \rm is rm).
 		words=$(printf '%s' "$seg" | tr -d '"'"'"'' | sed -E 's/\\(.)/\1/g; s/\\$//' | tr '()`{}<>!' '        ')
-		seen_rm=0
 		set -f # no glob expansion while splitting words
 		# shellcheck disable=SC2086
-		for tok in $words; do
-			if [ "$seen_rm" -eq 0 ]; then
-				[ "$tok" = "rm" ] && seen_rm=1
+		set -- $words
+		set +f
+		# 1. directory changes in this segment
+		prev=""
+		for tok in "$@"; do
+			case "$prev" in
+				cd)
+					case "$tok" in
+						*'$'*|'~'*|-*|*..*) cwd_unsafe=1 ;;
+						/*) under_safe_root "$tok/" || cwd_unsafe=1 ;;
+					esac ;;
+			esac
+			case "$tok" in pushd|popd) cwd_unsafe=1 ;; esac
+			prev="$tok"
+		done
+		[ "$prev" = "cd" ] && cwd_unsafe=1 # bare cd → $HOME
+		# 2. find the first rm and decide whether it is recursive
+		found=0; recursive=0; ops=""
+		end_opts=0
+		for tok in "$@"; do
+			if [ "$found" -eq 0 ]; then
+				[ "${tok##*/}" = "rm" ] && found=1
 				continue
 			fi
+			if [ "$end_opts" -eq 0 ]; then
+				case "$tok" in
+					--) end_opts=1; continue ;;
+					--recursive) recursive=1; continue ;;
+					--*) continue ;;
+					-*[rR]*) recursive=1; continue ;;
+					-*) continue ;;
+				esac
+			fi
+			ops="$ops $tok"
+		done
+		[ "$found" -eq 1 ] && [ "$recursive" -eq 1 ] || continue
+		# 3. check every operand
+		[ -n "$ops" ] || deny "rm -r whose arguments could not be parsed: $seg"
+		set -f
+		# shellcheck disable=SC2086
+		for tok in $ops; do
 			case "$tok" in
-				-*) continue ;;
 				# Variables and ~ expand at run time — the target can't be checked, so fail closed.
 				*'$'*|'~'*) deny "rm -r on a path with a variable or ~ (target cannot be verified): $tok" ;;
-				# A '..' segment anywhere defeats the prefix allowlist below (/tmp/../etc).
+				# A '..' segment anywhere defeats the prefix allowlist (/tmp/../etc).
 				..|../*|*/..|*/../*) deny "rm -r on a path with a parent-directory segment: $tok" ;;
-				/tmp/*|/private/tmp/*|/var/folders/*|"$project_dir"/*) continue ;;
-				/*) deny "rm -r on an absolute path outside the project and temp dirs: $tok" ;;
+				'*'|'./*'|'.'|'./'|.git|./.git|.git/) deny "rm -r on the whole working directory, a bare glob or .git: $tok" ;;
+				*wp-content|*wp-content/|*wp-content/uploads|*wp-content/uploads/|*wp-content/plugins|*wp-content/plugins/|*wp-content/themes|*wp-content/themes/)
+					deny "rm -r on a wp-content directory: $tok" ;;
+				"$project_dir"|"$project_dir"/) deny "rm -r on the project root: $tok" ;;
+				/*) under_safe_root "$tok" || deny "rm -r on an absolute path outside the project and temp dirs: $tok" ;;
+				*) [ "$cwd_unsafe" -eq 1 ] && deny "rm -r on a relative path after cd left the project: $tok" ;;
 			esac
 		done
 		set +f
-		# Fail closed: the segment has a recursive rm but its operands could not be isolated.
-		[ "$seen_rm" -eq 1 ] || deny "rm -r whose arguments could not be parsed: $seg"
 	done < <(printf '%s\n' "$flat" | tr ';&|' '\n\n\n')
 fi
 if printf '%s' "$flat" | grep -Eq '(^|[;&| ])chmod +(-R|--recursive) +[0-7]*777'; then

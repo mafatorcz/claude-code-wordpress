@@ -2,9 +2,10 @@
 
 ## What this project is (and is not)
 
-This plugin shapes how Claude Code works on WordPress projects. Two parts have a security role:
+This plugin shapes how Claude Code works on WordPress projects. Three parts have a security role:
 
 - **Guard hook** (`plugins/wordpress/hooks/guard-bash.sh`): a deny-list that stops common destructive or irreversible shell commands. It is a **tripwire, not a sandbox**: it pattern-matches the command text and does not parse shell grammar, so it cannot catch every possible command. Claude Code's permission settings stay your real security boundary.
+- **Lint hook** (`hooks/lint-php.sh`): runs the project's own `vendor/bin/phpcs` and `phpstan` after edits — that is project code. It skips binaries committed to git (only composer-installed ones run); set `CLAUDE_WP_LINT_PROJECT_BINS=off` when working in a repository you don't trust. `wp-verify` likewise runs the project's composer/npm scripts — run it only in projects you trust.
 - **Security guidance** (`skills/security`, `skills/security-audit`, the security agents): advice the model follows when it writes and reviews WordPress code.
 
 ## Reporting a vulnerability

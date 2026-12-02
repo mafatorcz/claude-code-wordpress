@@ -57,7 +57,7 @@ Quick code search is covered by the built-in **Explore** agent.
 |---|---|---|
 | `SessionStart` (startup/resume/clear/compact/fork) | `hooks/session-start.sh` | Prints the project's `.claude/handoff.md` into context (silent when there is none) |
 | `PreToolUse` on `Bash` | `hooks/guard-bash.sh` | Blocks destructive/irreversible commands: `rm -rf` outside the project, `rsync --delete` on `wp-content`, `wp db reset/import`, WP-CLI on `@production`, `git push --force`, `git reset --hard`, `svn commit`… (also through `git -C`, `wp --path=`, `+refspec`; `wp db …` inside `wp-env run` is allowed). The agent is told to hand the command to you. A tripwire, not a sandbox: quoted text that merely mentions a blocked command can trip it. Disable per session with `CLAUDE_WP_GUARD=off` in *your* environment |
-| `PostToolUse` on `Edit`/`Write` | `hooks/lint-php.sh` | `php -l`, then `phpcs` and `phpstan` on the edited file when the project has the config + binary. Errors come back as blocking |
+| `PostToolUse` on `Edit`/`Write` | `hooks/lint-php.sh` | `php -l`, then `phpcs` and `phpstan` on the edited file when the project has the config + binary. Errors come back as blocking. Runs the project's `vendor/bin` tools only when composer installed them (a `vendor/bin` file committed to git is skipped); `CLAUDE_WP_LINT_PROJECT_BINS=off` disables them |
 | `Stop` | `hooks/stop-check.sh` | In WordPress projects only: refuses to end the turn while lines you added contain `var_dump`, `print_r` (not `print_r( …, true )`), `console.log`, `debugger`… — reported as `file:line`; end a deliberate line with `debug-ok` (`CLAUDE_WP_STOP_CHECK=off` disables) |
 
 Hooks need `bash`, plus `jq` or `python3` for JSON parsing.

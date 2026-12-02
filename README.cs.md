@@ -55,7 +55,7 @@ Rychlé hledání v kódu pokrývá vestavěný agent **Explore**.
 |---|---|---|
 | `SessionStart` (startup/resume/clear/compact/fork) | `hooks/session-start.sh` | Vloží do kontextu `.claude/handoff.md` projektu (bez něj mlčí) |
 | `PreToolUse` na `Bash` | `hooks/guard-bash.sh` | Blokuje destruktivní/nevratné příkazy: `rm -rf` mimo projekt, `rsync --delete` na `wp-content`, `wp db reset/import`, WP-CLI na `@production`, `git push --force`, `git reset --hard`, `svn commit`… (i přes `git -C`, `wp --path=`, `+refspec`; `wp db …` uvnitř `wp-env run` je povolené). Agent má příkaz předat tobě. Je to pojistka, ne sandbox: zablokovat ho umí i text v uvozovkách, který blokovaný příkaz jen zmiňuje. Vypnutí pro session: `CLAUDE_WP_GUARD=off` v *tvém* prostředí |
-| `PostToolUse` na `Edit`/`Write` | `hooks/lint-php.sh` | `php -l`, pak `phpcs` a `phpstan` na editovaný soubor, pokud má projekt config + binárku. Chyby se vrací jako blokující |
+| `PostToolUse` na `Edit`/`Write` | `hooks/lint-php.sh` | `php -l`, pak `phpcs` a `phpstan` na editovaný soubor, pokud má projekt config + binárku. Chyby se vrací jako blokující. Nástroje z `vendor/bin` projektu spouští jen tehdy, když je nainstaloval composer (soubor ve `vendor/bin` commitnutý v gitu přeskočí); `CLAUDE_WP_LINT_PROJECT_BINS=off` je vypne |
 | `Stop` | `hooks/stop-check.sh` | Jen ve WordPress projektech: nedovolí ukončit tah, dokud přidané řádky obsahují `var_dump`, `print_r` (kromě `print_r( …, true )`), `console.log`, `debugger`… — hlásí `soubor:řádek`; záměrný řádek označ `debug-ok` (`CLAUDE_WP_STOP_CHECK=off` vypne) |
 
 Hooky potřebují `bash` a `jq` nebo `python3`.

@@ -44,9 +44,24 @@ has_config() {
 	return 1
 }
 
+# phpcs/phpstan below are the PROJECT's own binaries — running them runs project code.
+# Only trust binaries that composer produced locally: skip any vendor/bin file that is
+# committed to git (a cloned repo could ship a malicious one). Opt out entirely with
+# CLAUDE_WP_LINT_PROJECT_BINS=off in your environment.
+trusted_bin() { # path
+	[ "${CLAUDE_WP_LINT_PROJECT_BINS:-on}" = "off" ] && return 1
+	[ -x "$1" ] || return 1
+	if git -C "$project_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+		git -C "$project_dir" ls-files --error-unmatch -- "$1" >/dev/null 2>&1; then
+		echo "lint-php: skipping $1 — it is tracked in git, not installed by composer" >&2
+		return 1
+	fi
+	return 0
+}
+
 # --- 2. phpcs (WPCS) ----------------------------------------------------------
 phpcs_bin="$project_dir/vendor/bin/phpcs"
-if [ -x "$phpcs_bin" ] && has_config .phpcs.xml .phpcs.xml.dist phpcs.xml phpcs.xml.dist; then
+if trusted_bin "$phpcs_bin" && has_config .phpcs.xml .phpcs.xml.dist phpcs.xml phpcs.xml.dist; then
 	phpcs_output=$("$phpcs_bin" --report=full -q "$file_path" 2>&1) || {
 		echo "phpcs violations in $file_path (fix them; phpcbf may auto-fix some):" >&2
 		echo "$phpcs_output" >&2
@@ -56,7 +71,7 @@ fi
 
 # --- 3. phpstan ---------------------------------------------------------------
 phpstan_bin="$project_dir/vendor/bin/phpstan"
-if [ -x "$phpstan_bin" ] && has_config phpstan.neon phpstan.neon.dist phpstan.dist.neon; then
+if trusted_bin "$phpstan_bin" && has_config phpstan.neon phpstan.neon.dist phpstan.dist.neon; then
 	phpstan_output=$("$phpstan_bin" analyse --no-progress --error-format=table --memory-limit=1G "$file_path" 2>&1) || {
 		echo "phpstan errors in $file_path:" >&2
 		echo "$phpstan_output" >&2
