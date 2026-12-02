@@ -81,11 +81,26 @@ check_rm_operands() { # "op op …" (operands of one recursive rm)
 			*wp-content|*wp-content/uploads|*wp-content/plugins|*wp-content/themes) deny "rm -r on a wp-content directory: $raw" ;;
 			"$project_norm") deny "rm -r on the project root: $raw" ;;
 		esac
-		# A top-level glob made only of wildcards and dots (*, .*, *.*) matches the whole directory.
-		case "$tok" in
-			*/*) ;;
-			*[!*?.]*) ;;
-			*) deny "rm -r on a bare glob (matches the whole directory): $raw" ;;
+		# Globs: a last component made only of wildcard syntax (*, .*, [a-z]*, ?*) matches a
+		# whole directory — judge it by that directory, with the same root/.git/wp-content rules.
+		last="${tok##*/}"
+		case "$last" in
+			*[*?[]*)
+				# Wildcard-only = nothing left after removing [classes], *, ? and dots (*.log keeps "log").
+				rest=$(printf '%s' "$last" | sed -E 's/\[[^]]*\]//g; s/[*?.]//g')
+				if [ -z "$rest" ]; then
+					case "$tok" in
+						*/*) glob_dir="${tok%/*}"; [ -n "$glob_dir" ] || glob_dir="/" ;;
+						*) glob_dir="." ;;
+					esac
+					case "$glob_dir" in
+						.) deny "rm -r on a bare glob (matches the whole working directory): $raw" ;;
+						/|/tmp|/private/tmp) deny "rm -r on a glob over a whole system directory: $raw" ;;
+						.git|*/.git|*wp-content|*wp-content/uploads|*wp-content/plugins|*wp-content/themes|"$project_norm")
+							deny "rm -r on a glob over a protected directory: $raw" ;;
+					esac
+				fi
+				;;
 		esac
 		case "$tok" in
 			/*) under_safe_root "$tok" || deny "rm -r on an absolute path outside the project and temp dirs: $raw" ;;
@@ -117,25 +132,24 @@ if printf '%s' "$flat" | grep -q 'rm'; then
 					esac ;;
 			esac
 			case "$tok" in
-				pushd|popd|--chdir|--chdir=*) cwd_unsafe=1 ;;
-				env|sudo) wrapper="$tok" ;;
-				-C|-D) [ -n "$wrapper" ] && cwd_unsafe=1 ;;
+				pushd|popd|--ch*) cwd_unsafe=1 ;;
+				env|sudo|doas) wrapper="$tok" ;;
+				# Any option given to env/sudo may change the directory (-C, -D, bundles,
+				# --chdir prefixes…) — fail closed rather than enumerate them.
+				-*) [ -n "$wrapper" ] && cwd_unsafe=1 ;;
+				*) wrapper="" ;; # first non-option word = the wrapped command; its options are its own
 			esac
 			prev="$tok"
 		done
 		[ "$prev" = "cd" ] && cwd_unsafe=1 # bare cd → $HOME
-		# 2. every rm word starts a new group (a second rm — e.g. inside $( ) — must not hide
-		#    behind the first one's `--`); each recursive group's operands are checked.
+		# 2. after the FIRST rm word, collect every non-option word as an operand; the segment
+		#    is recursive if ANY option anywhere after it is -…r/R… or a --recursive prefix
+		#    (one rm process may see all of them: rm /etc rm -r x). A later rm word re-opens
+		#    option parsing, so a second rm (e.g. in $( )) can't hide behind an earlier `--`.
 		in_rm=0; recursive=0; ops=""; end_opts=0
-		for tok in "$@" "rm"; do # trailing sentinel flushes the last group
+		for tok in "$@"; do
 			if [ "${tok##*/}" = "rm" ]; then
-				if [ "$in_rm" -eq 1 ] && [ "$recursive" -eq 1 ]; then
-					[ -n "$ops" ] || deny "rm -r whose arguments could not be parsed: $seg"
-					# Brace expansion ({a,b}, {x..y}) builds paths the word check can't see — fail closed.
-					printf '%s' "$seg" | grep -Eq '\{[^ }]*(,|\.\.)[^ }]*\}' && deny "rm -r with brace expansion (targets cannot be verified): $seg"
-					check_rm_operands "$ops"
-				fi
-				in_rm=1; recursive=0; ops=""; end_opts=0
+				in_rm=1; end_opts=0
 				continue
 			fi
 			[ "$in_rm" -eq 1 ] || continue
@@ -153,6 +167,12 @@ if printf '%s' "$flat" | grep -q 'rm'; then
 			fi
 			ops="$ops $tok"
 		done
+		if [ "$in_rm" -eq 1 ] && [ "$recursive" -eq 1 ]; then
+			[ -n "$ops" ] || deny "rm -r whose arguments could not be parsed: $seg"
+			# Brace expansion ({a,b}, {x..y}) builds paths the word check can't see — fail closed.
+			printf '%s' "$seg" | grep -Eq '\{[^ }]*(,|\.\.)[^ }]*\}' && deny "rm -r with brace expansion (targets cannot be verified): $seg"
+			check_rm_operands "$ops"
+		fi
 	done < <(printf '%s\n' "$flat" | tr ';&|' '\n\n\n')
 fi
 if printf '%s' "$flat" | grep -Eq '(^|[;&| ])chmod +(-R|--recursive) +[0-7]*777'; then
