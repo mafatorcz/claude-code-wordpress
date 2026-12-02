@@ -44,19 +44,31 @@ has_config() {
 	return 1
 }
 
-# phpcs/phpstan below are the PROJECT's own binaries — running them runs project code.
-# Only trust binaries that composer produced locally: skip any vendor/bin file that is
-# committed to git (a cloned repo could ship a malicious one). Opt out entirely with
-# CLAUDE_WP_LINT_PROJECT_BINS=off in your environment.
+# phpcs/phpstan below are the PROJECT's own binaries — running them runs project code
+# (and their configs can load project PHP: phpstan bootstrapFiles, phpcs installed_paths).
+# Only trust a vendor/ that composer produced locally, and fail closed otherwise:
+#   - the project must be a git work tree, with NOTHING under vendor/ tracked
+#     (a cloned repo could ship a malicious vendor/bin);
+#   - vendor/ and vendor/bin/ must not be symlinks, and the binary must resolve inside vendor/.
+# Opt out entirely with CLAUDE_WP_LINT_PROJECT_BINS=off in your environment.
 trusted_bin() { # path
 	[ "${CLAUDE_WP_LINT_PROJECT_BINS:-on}" = "off" ] && return 1
 	[ -x "$1" ] || return 1
-	if git -C "$project_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
-		git -C "$project_dir" ls-files --error-unmatch -- "$1" >/dev/null 2>&1; then
-		echo "lint-php: skipping $1 — it is tracked in git, not installed by composer" >&2
+	git -C "$project_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+	if [ -n "$(git -C "$project_dir" ls-files -- vendor 2>/dev/null | head -n 1)" ]; then
+		echo "lint-php: skipping project linters — vendor/ is tracked in git, not installed by composer" >&2
 		return 1
 	fi
-	return 0
+	[ -L "$project_dir/vendor" ] || [ -L "$project_dir/vendor/bin" ] && return 1
+	vendor_real=$(cd "$project_dir/vendor" 2>/dev/null && pwd -P) || return 1
+	target="$1"
+	if [ -L "$target" ]; then
+		link=$(readlink "$target")
+		case "$link" in /*) target="$link" ;; *) target="$(dirname "$target")/$link" ;; esac
+	fi
+	target_dir=$(cd "$(dirname "$target")" 2>/dev/null && pwd -P) || return 1
+	case "$target_dir/" in "$vendor_real"/*) return 0 ;; esac
+	return 1
 }
 
 # --- 2. phpcs (WPCS) ----------------------------------------------------------

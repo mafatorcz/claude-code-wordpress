@@ -58,16 +58,56 @@ under_safe_root() { # path → 0 if inside the project or a temp dir
 	esac
 	return 1
 }
+# Normalise a path the way the kernel resolves it textually: // → /, /./ → /,
+# leading ./ dropped, trailing /. and / dropped. "." (or empty) = the working directory.
+norm_path() {
+	n=$(printf '%s' "$1" | sed -E 's#/+#/#g; s#/(\./)+#/#g; s#^(\./)+##; s#/\.$##; s#(.)/$#\1#')
+	[ -n "$n" ] || n="."
+	printf '%s' "$n"
+}
+project_norm=$(norm_path "$project_dir")
+check_rm_operands() { # "op op …" (operands of one recursive rm)
+	set -f
+	# shellcheck disable=SC2086
+	for raw in $1; do
+		tok=$(norm_path "$raw")
+		case "$tok" in
+			# Variables and ~ expand at run time — the target can't be checked, so fail closed.
+			*'$'*|'~'*) deny "rm -r on a path with a variable or ~ (target cannot be verified): $raw" ;;
+			# A '..' segment anywhere defeats the prefix allowlist (/tmp/../etc).
+			..|../*|*/..|*/../*) deny "rm -r on a path with a parent-directory segment: $raw" ;;
+			.) deny "rm -r on the whole working directory: $raw" ;;
+			.git|.git/*|*/.git|*/.git/*) deny "rm -r on a .git directory: $raw" ;;
+			*wp-content|*wp-content/uploads|*wp-content/plugins|*wp-content/themes) deny "rm -r on a wp-content directory: $raw" ;;
+			"$project_norm") deny "rm -r on the project root: $raw" ;;
+		esac
+		# A top-level glob made only of wildcards and dots (*, .*, *.*) matches the whole directory.
+		case "$tok" in
+			*/*) ;;
+			*[!*?.]*) ;;
+			*) deny "rm -r on a bare glob (matches the whole directory): $raw" ;;
+		esac
+		case "$tok" in
+			/*) under_safe_root "$tok" || deny "rm -r on an absolute path outside the project and temp dirs: $raw" ;;
+			*) [ "$cwd_unsafe" -eq 1 ] && deny "rm -r on a relative path after cd left the project: $raw" ;;
+		esac
+	done
+	set +f
+}
 if printf '%s' "$flat" | grep -q 'rm'; then
-	cwd_unsafe=0 # set once a cd/pushd/popd moved outside the project (relative paths unknown)
+	# Set once the working directory may be outside the project (relative paths unknown):
+	# the hook itself starts outside it, or a cd/pushd/popd/chdir wrapper moved away.
+	cwd_unsafe=0
+	under_safe_root "$PWD/" || cwd_unsafe=1
 	while IFS= read -r seg; do
 		words=$(printf '%s' "$seg" | tr -d '"'"'"'' | sed -E 's/\\(.)/\1/g; s/\\$//' | tr '()`{}<>!' '        ')
 		set -f # no glob expansion while splitting words
 		# shellcheck disable=SC2086
 		set -- $words
 		set +f
-		# 1. directory changes in this segment
-		prev=""
+		# 1. directory changes in this segment (cd/pushd/popd, and wrappers that chdir:
+		#    env -C/--chdir, sudo -D/--chdir)
+		prev=""; wrapper=""
 		for tok in "$@"; do
 			case "$prev" in
 				cd)
@@ -76,49 +116,43 @@ if printf '%s' "$flat" | grep -q 'rm'; then
 						/*) under_safe_root "$tok/" || cwd_unsafe=1 ;;
 					esac ;;
 			esac
-			case "$tok" in pushd|popd) cwd_unsafe=1 ;; esac
+			case "$tok" in
+				pushd|popd|--chdir|--chdir=*) cwd_unsafe=1 ;;
+				env|sudo) wrapper="$tok" ;;
+				-C|-D) [ -n "$wrapper" ] && cwd_unsafe=1 ;;
+			esac
 			prev="$tok"
 		done
 		[ "$prev" = "cd" ] && cwd_unsafe=1 # bare cd → $HOME
-		# 2. find the first rm and decide whether it is recursive
-		found=0; recursive=0; ops=""
-		end_opts=0
-		for tok in "$@"; do
-			if [ "$found" -eq 0 ]; then
-				[ "${tok##*/}" = "rm" ] && found=1
+		# 2. every rm word starts a new group (a second rm — e.g. inside $( ) — must not hide
+		#    behind the first one's `--`); each recursive group's operands are checked.
+		in_rm=0; recursive=0; ops=""; end_opts=0
+		for tok in "$@" "rm"; do # trailing sentinel flushes the last group
+			if [ "${tok##*/}" = "rm" ]; then
+				if [ "$in_rm" -eq 1 ] && [ "$recursive" -eq 1 ]; then
+					[ -n "$ops" ] || deny "rm -r whose arguments could not be parsed: $seg"
+					# Brace expansion ({a,b}, {x..y}) builds paths the word check can't see — fail closed.
+					printf '%s' "$seg" | grep -Eq '\{[^ }]*(,|\.\.)[^ }]*\}' && deny "rm -r with brace expansion (targets cannot be verified): $seg"
+					check_rm_operands "$ops"
+				fi
+				in_rm=1; recursive=0; ops=""; end_opts=0
 				continue
 			fi
+			[ "$in_rm" -eq 1 ] || continue
 			if [ "$end_opts" -eq 0 ]; then
 				case "$tok" in
 					--) end_opts=1; continue ;;
-					--recursive) recursive=1; continue ;;
-					--*) continue ;;
+					# GNU rm accepts any unambiguous prefix of --recursive (--r, --recur…).
+					--*)
+						long_opt="--recursive"
+						case "$long_opt" in "$tok"*) [ "${#tok}" -ge 3 ] && recursive=1 ;; esac
+						continue ;;
 					-*[rR]*) recursive=1; continue ;;
 					-*) continue ;;
 				esac
 			fi
 			ops="$ops $tok"
 		done
-		[ "$found" -eq 1 ] && [ "$recursive" -eq 1 ] || continue
-		# 3. check every operand
-		[ -n "$ops" ] || deny "rm -r whose arguments could not be parsed: $seg"
-		set -f
-		# shellcheck disable=SC2086
-		for tok in $ops; do
-			case "$tok" in
-				# Variables and ~ expand at run time — the target can't be checked, so fail closed.
-				*'$'*|'~'*) deny "rm -r on a path with a variable or ~ (target cannot be verified): $tok" ;;
-				# A '..' segment anywhere defeats the prefix allowlist (/tmp/../etc).
-				..|../*|*/..|*/../*) deny "rm -r on a path with a parent-directory segment: $tok" ;;
-				'*'|'./*'|'.'|'./'|.git|./.git|.git/) deny "rm -r on the whole working directory, a bare glob or .git: $tok" ;;
-				*wp-content|*wp-content/|*wp-content/uploads|*wp-content/uploads/|*wp-content/plugins|*wp-content/plugins/|*wp-content/themes|*wp-content/themes/)
-					deny "rm -r on a wp-content directory: $tok" ;;
-				"$project_dir"|"$project_dir"/) deny "rm -r on the project root: $tok" ;;
-				/*) under_safe_root "$tok" || deny "rm -r on an absolute path outside the project and temp dirs: $tok" ;;
-				*) [ "$cwd_unsafe" -eq 1 ] && deny "rm -r on a relative path after cd left the project: $tok" ;;
-			esac
-		done
-		set +f
 	done < <(printf '%s\n' "$flat" | tr ';&|' '\n\n\n')
 fi
 if printf '%s' "$flat" | grep -Eq '(^|[;&| ])chmod +(-R|--recursive) +[0-7]*777'; then
