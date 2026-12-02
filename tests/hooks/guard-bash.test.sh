@@ -116,6 +116,12 @@ run 2 'rm -rf wp-content/uploads/*'
 run 2 'rm -rf .git/*'
 run 2 "rm -rf $PWD/*"
 run 2 'rm -rf /tmp/*'
+run 2 '/usr/bin/env -C / rm -rf etc'
+run 2 '/usr/bin/sudo -D / rm -rf etc'
+run 2 'rm -rf */uploads'
+run 2 'rm -rf /e*/nginx'
+run 2 'rm -rf [!x]'
+run 2 'rm -rf /var/folders/*'
 echo "== must ALLOW (0) =="
 run 0 'sudo rm -rf ./build'
 run 0 'echo $(rm -rf ./build)'

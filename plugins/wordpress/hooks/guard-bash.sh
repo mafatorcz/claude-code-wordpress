@@ -84,10 +84,17 @@ check_rm_operands() { # "op op …" (operands of one recursive rm)
 		# Globs: a last component made only of wildcard syntax (*, .*, [a-z]*, ?*) matches a
 		# whole directory — judge it by that directory, with the same root/.git/wp-content rules.
 		last="${tok##*/}"
+		# A glob in a directory component (*/x, /e*/nginx) can reach anywhere — fail closed.
+		case "$tok" in
+			*/*) case "${tok%/*}" in *[*?[]*) deny "rm -r with a glob in a directory component (targets cannot be verified): $raw" ;; esac ;;
+		esac
 		case "$last" in
-			*[*?[]*)
-				# Wildcard-only = nothing left after removing [classes], *, ? and dots (*.log keeps "log").
-				rest=$(printf '%s' "$last" | sed -E 's/\[[^]]*\]//g; s/[*?.]//g')
+			*'['*) deny "rm -r with a [bracket] glob (targets cannot be verified): $raw" ;;
+		esac
+		case "$last" in
+			*[*?]*)
+				# Wildcard-only = nothing left after removing *, ? and dots (*.log keeps "log").
+				rest=$(printf '%s' "$last" | sed -E 's/[*?.]//g')
 				if [ -z "$rest" ]; then
 					case "$tok" in
 						*/*) glob_dir="${tok%/*}"; [ -n "$glob_dir" ] || glob_dir="/" ;;
@@ -95,7 +102,7 @@ check_rm_operands() { # "op op …" (operands of one recursive rm)
 					esac
 					case "$glob_dir" in
 						.) deny "rm -r on a bare glob (matches the whole working directory): $raw" ;;
-						/|/tmp|/private/tmp) deny "rm -r on a glob over a whole system directory: $raw" ;;
+						/|/tmp|/private/tmp|/var/folders|/private/var/folders) deny "rm -r on a glob over a whole system directory: $raw" ;;
 						.git|*/.git|*wp-content|*wp-content/uploads|*wp-content/plugins|*wp-content/themes|"$project_norm")
 							deny "rm -r on a glob over a protected directory: $raw" ;;
 					esac
@@ -133,7 +140,7 @@ if printf '%s' "$flat" | grep -q 'rm'; then
 			esac
 			case "$tok" in
 				pushd|popd|--ch*) cwd_unsafe=1 ;;
-				env|sudo|doas) wrapper="$tok" ;;
+				env|sudo|doas|*/env|*/sudo|*/doas|chroot|*/chroot|nsenter|*/nsenter) wrapper="$tok" ;;
 				# Any option given to env/sudo may change the directory (-C, -D, bundles,
 				# --chdir prefixes…) — fail closed rather than enumerate them.
 				-*) [ -n "$wrapper" ] && cwd_unsafe=1 ;;
