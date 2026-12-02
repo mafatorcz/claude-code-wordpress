@@ -140,7 +140,9 @@ if printf '%s' "$flat" | grep -q 'rm'; then
 			esac
 			case "$tok" in
 				pushd|popd|--ch*) cwd_unsafe=1 ;;
-				env|sudo|doas|*/env|*/sudo|*/doas|chroot|*/chroot|nsenter|*/nsenter) wrapper="$tok" ;;
+				# chroot/nsenter always change root and directory — relative paths are unknown after them.
+				chroot|*/chroot|nsenter|*/nsenter) cwd_unsafe=1 ;;
+				env|sudo|doas|*/env|*/sudo|*/doas) wrapper="$tok" ;;
 				# Any option given to env/sudo may change the directory (-C, -D, bundles,
 				# --chdir prefixes…) — fail closed rather than enumerate them.
 				-*) [ -n "$wrapper" ] && cwd_unsafe=1 ;;
