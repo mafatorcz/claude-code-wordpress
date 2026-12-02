@@ -1,0 +1,20 @@
+{
+	"$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+	"name": "claude-code-wordpress",
+	"description": "Claude Code plugin for senior-level, agentic WordPress and WooCommerce development - skills, agents, guard and quality-gate hooks, verify gate, MCP",
+	"owner": {
+		"name": "mafatorcz",
+		"url": "https://github.com/mafatorcz"
+	},
+	"plugins": [
+		{
+			"name": "wordpress",
+			"source": "./plugins/wordpress",
+			"description": "WordPress / WooCommerce / Elementor / Bricks development: 16 skills, 13 agents, guard + lint + stop hooks, verify script, Context7 + Playwright MCP",
+			"category": "development",
+			"tags": ["wordpress", "woocommerce", "php", "elementor", "bricks", "security", "agentic"],
+			"homepage": "https://github.com/mafatorcz/claude-code-wordpress",
+			"license": "MIT"
+		}
+	]
+}

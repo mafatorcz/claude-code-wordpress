@@ -1,0 +1,52 @@
+{
+	"description": "Guard against destructive commands (PreToolUse Bash); PHP quality gates after every edit (PostToolUse); debug-leftover check before stopping in WordPress projects (Stop); handoff notes injected on SessionStart",
+	"hooks": {
+		"SessionStart": [
+			{
+				"matcher": "startup|resume|clear|compact|fork",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+						"timeout": 10
+					}
+				]
+			}
+		],
+		"PreToolUse": [
+			{
+				"matcher": "Bash",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-bash.sh\"",
+						"timeout": 10
+					}
+				]
+			}
+		],
+		"PostToolUse": [
+			{
+				"matcher": "Edit|Write",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/lint-php.sh\"",
+						"timeout": 120
+					}
+				]
+			}
+		],
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/stop-check.sh\"",
+						"timeout": 30
+					}
+				]
+			}
+		]
+	}
+}

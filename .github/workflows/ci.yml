@@ -1,0 +1,172 @@
+# CI for the plugin repo itself: manifests parse, frontmatter is complete,
+# hooks and scripts are sound and behave, evals are well-formed, templates are valid YAML.
+# Mirrors the local checklist in CONTRIBUTING.md.
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: manifests + skills + hooks + evals + templates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: JSON manifests parse
+        run: |
+          set -e
+          for f in .claude-plugin/marketplace.json \
+                   plugins/wordpress/.claude-plugin/plugin.json \
+                   plugins/wordpress/.mcp.json \
+                   plugins/wordpress/hooks/hooks.json; do
+            python3 -m json.tool "$f" > /dev/null && echo "OK $f"
+          done
+
+      - name: Skills and agents have complete frontmatter
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re, sys
+
+          errors = []
+          files = sorted(pathlib.Path("plugins/wordpress/skills").glob("*/SKILL.md")) \
+                + sorted(pathlib.Path("plugins/wordpress/agents").glob("*.md"))
+          if len(files) < 2:
+              errors.append("suspiciously few skill/agent files found — path layout changed?")
+          for f in files:
+              text = f.read_text(encoding="utf-8")
+              m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+              if not m:
+                  errors.append(f"{f}: missing frontmatter block")
+                  continue
+              fm = m.group(1)
+              for field in ("name", "description"):
+                  fmatch = re.search(rf"^{field}:\s*(\S.*)$", fm, re.MULTILINE)
+                  if not fmatch:
+                      errors.append(f"{f}: frontmatter missing '{field}'")
+              name = re.search(r"^name:\s*(\S+)", fm, re.MULTILINE)
+              expected = f.parent.name if f.name == "SKILL.md" else f.stem
+              if name and name.group(1) != expected:
+                  errors.append(f"{f}: name '{name.group(1)}' != path-derived '{expected}'")
+          for e in errors:
+              print(f"::error::{e}")
+          print(f"checked {len(files)} files, {len(errors)} errors")
+          sys.exit(1 if errors else 0)
+          EOF
+
+      - name: Eval cases are well-formed
+        run: |
+          python3 - <<'EOF'
+          import pathlib, re, sys
+
+          errors = []
+          cases = sorted(p for p in pathlib.Path("plugins/wordpress/evals").iterdir() if p.is_dir() and p.name != "results")
+          if not cases:
+              errors.append("no eval cases found")
+          valid_types = {"regex", "tool_used", "file_exists", "llm"}
+          for case in cases:
+              prompt = case / "prompt.md"
+              if not prompt.exists():
+                  errors.append(f"{case}: missing prompt.md"); continue
+              fm = re.match(r"^---\n(.*?)\n---\n(.*)$", prompt.read_text(encoding="utf-8"), re.DOTALL)
+              if not fm:
+                  errors.append(f"{prompt}: missing frontmatter"); continue
+              if not re.search(r"^name:\s*\S", fm.group(1), re.M):
+                  errors.append(f"{prompt}: frontmatter missing 'name'")
+              if not fm.group(2).strip():
+                  errors.append(f"{prompt}: empty prompt body")
+              graders = sorted((case / "graders").glob("*.md"))
+              if not graders:
+                  errors.append(f"{case}: no graders/*.md")
+              for g in graders:
+                  gm = re.match(r"^---\n(.*?)\n---\n", g.read_text(encoding="utf-8"), re.DOTALL)
+                  t = gm and re.search(r"^type:\s*(\S+)", gm.group(1), re.M)
+                  if not t:
+                      errors.append(f"{g}: missing 'type'"); continue
+                  if t.group(1) not in valid_types:
+                      errors.append(f"{g}: unknown grader type '{t.group(1)}'")
+                  if t.group(1) == "regex":
+                      pat = re.search(r'^pattern:\s*"(.*)"\s*$', gm.group(1), re.M)
+                      if not pat:
+                          errors.append(f"{g}: regex grader needs a quoted 'pattern'")
+                      else:
+                          try:
+                              re.compile(pat.group(1).encode().decode("unicode_escape"))
+                          except re.error as e:
+                              errors.append(f"{g}: pattern does not compile: {e}")
+          for e in errors:
+              print(f"::error::{e}")
+          print(f"checked {len(cases)} eval cases, {len(errors)} errors")
+          sys.exit(1 if errors else 0)
+          EOF
+
+      - name: shellcheck hooks and scripts
+        run: shellcheck -x -S warning plugins/wordpress/hooks/*.sh plugins/wordpress/scripts/*.sh plugins/wordpress/bin/wp-verify tests/hooks/*.sh tests/scripts/*.sh
+
+      - name: bin/ commands are executable
+        run: test -x plugins/wordpress/bin/wp-verify
+
+      - name: Guard hook (PreToolUse Bash) deny-list tests
+        run: bash tests/hooks/guard-bash.test.sh
+
+      - name: Lint hook (PostToolUse) smoke test
+        run: bash tests/hooks/lint-php.test.sh
+
+      - name: Stop hook (debug leftovers) tests
+        run: bash tests/hooks/stop-check.test.sh
+
+      - name: verify.sh gate tests
+        run: bash tests/scripts/verify.test.sh
+
+      - name: Templates are valid YAML
+        run: npx -y js-yaml plugins/wordpress/templates/github-workflows-ci.yml > /dev/null && echo OK
+
+  macos:
+    # Target users run macOS: bash 3.2 + BSD grep/sed/awk/xargs. The hooks must behave there too.
+    name: hook + script tests (macOS, bash 3.2)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: /bin/bash tests/hooks/guard-bash.test.sh
+      - run: /bin/bash tests/hooks/lint-php.test.sh
+      - run: /bin/bash tests/hooks/stop-check.test.sh
+      - run: /bin/bash tests/scripts/verify.test.sh
+
+  evals:
+    # Behavioral evals via `claude plugin eval` (early access — skipped cleanly when the
+    # account lacks access or ANTHROPIC_API_KEY is not configured as a repo secret).
+    name: plugin evals
+    runs-on: ubuntu-latest
+    needs: validate
+    if: github.event_name == 'push'
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run evals
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "::notice::ANTHROPIC_API_KEY not set — evals skipped"; exit 0; fi
+          npm i -g @anthropic-ai/claude-code
+          set +e
+          out=$(claude plugin eval ./plugins/wordpress --runs 1 --threshold 0.8 --no-publish --json results.json 2>&1); code=$?
+          set -e
+          printf '%s\n' "$out"
+          if printf '%s' "$out" | grep -qi 'early access'; then echo "::notice::plugin eval not enabled for this account — skipped"; exit 0; fi
+          exit $code
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: eval-results
+          path: |
+            results.json
+            plugins/wordpress/evals/results/
+          if-no-files-found: ignore

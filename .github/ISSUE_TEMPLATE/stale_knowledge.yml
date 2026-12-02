@@ -1,0 +1,24 @@
+name: Stale or wrong knowledge
+description: A skill states an API, version or practice that is outdated or wrong
+labels: [knowledge]
+body:
+  - type: input
+    id: file
+    attributes:
+      label: File and line
+      placeholder: plugins/wordpress/skills/woocommerce/SKILL.md:42
+    validations:
+      required: true
+  - type: textarea
+    id: claim
+    attributes:
+      label: What the skill says, and what is true now
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: Link to official docs, a changelog or release notes. Claims are only changed against a live source.
+    validations:
+      required: true

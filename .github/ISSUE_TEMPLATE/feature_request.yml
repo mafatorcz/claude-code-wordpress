@@ -1,0 +1,16 @@
+name: Feature request
+description: A new skill, agent, hook or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What goes wrong or is missing when Claude Code works on a WordPress project today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Check ROADMAP.md first — it may already be planned or deliberately rejected (with the reason).

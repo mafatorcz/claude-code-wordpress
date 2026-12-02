@@ -1,0 +1,36 @@
+# Monthly reminder to run the /refresh-knowledge skill (see .claude/skills/refresh-knowledge/).
+# Creates one issue; skips if the previous one is still open.
+
+name: Knowledge refresh reminder
+
+on:
+  schedule:
+    - cron: '0 8 1 * *'   # 1st of each month, 08:00 UTC
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open reminder issue unless one is already open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          open_count=$(gh issue list --label knowledge-refresh --state open --json number --jq 'length')
+          if [ "$open_count" -gt 0 ]; then
+            echo "Reminder issue already open — skipping."
+            exit 0
+          fi
+          gh label create knowledge-refresh --description "Monthly skill freshness audit" --color FBCA04 || true
+          gh issue create \
+            --title "Knowledge refresh $(date -u +%Y-%m)" \
+            --label knowledge-refresh \
+            --body "Monthly freshness audit of the skills knowledge base.
+
+          Run in the repo: \`claude \"/refresh-knowledge\"\` — the skill (.claude/skills/refresh-knowledge/) walks through current WP/WC/PHP/Elementor/Bricks versions, stale-fact sweep, changelog-driven API drift check, and the release checklist.
+
+          Close this issue with a summary of what was checked and what changed."

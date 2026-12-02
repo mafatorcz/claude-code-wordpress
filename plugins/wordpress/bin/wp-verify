@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Definition-of-done gate, on PATH while the plugin is enabled. Thin wrapper:
+# see scripts/verify.sh for options (--base <ref>, --no-tests).
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+	dir="$(cd "$(dirname "$src")" && pwd)"
+	src="$(readlink "$src")"
+	case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+exec bash "$(cd "$(dirname "$src")/.." && pwd)/scripts/verify.sh" "$@"

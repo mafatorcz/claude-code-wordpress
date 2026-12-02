@@ -1,0 +1,14 @@
+{
+	"name": "wordpress",
+	"version": "2.1.0",
+	"description": "Senior-level WordPress, WooCommerce, Elementor and Bricks development for agentic workflows: scaffolding and feature-workflow skills, specialized agents (plan/test/review/security/release/deploy), guard hook against destructive commands, PHP quality-gate hook (php -l + phpcs + phpstan), verify gate, handoff notes, Context7 and Playwright MCP",
+	"author": {
+		"name": "mafatorcz",
+		"url": "https://github.com/mafatorcz"
+	},
+	"homepage": "https://github.com/mafatorcz/claude-code-wordpress",
+	"repository": "https://github.com/mafatorcz/claude-code-wordpress",
+	"license": "MIT",
+	"keywords": ["php", "javascript", "wordpress", "woocommerce", "gutenberg", "blocks", "elementor", "bricks", "hooks", "rest-api", "security", "testing", "seo", "accessibility", "agentic"],
+	"skills": "./skills"
+}

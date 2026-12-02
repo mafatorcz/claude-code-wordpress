@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security issue or guard-hook bypass
+    url: https://github.com/mafatorcz/claude-code-wordpress/security/advisories/new
+    about: Report privately — see SECURITY.md.

@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # GitHub Actions used by this repo's own workflows. The CI *template* shipped to
+  # projects (plugins/wordpress/templates/) is refreshed by /refresh-knowledge instead.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
